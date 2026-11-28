@@ -74,6 +74,13 @@ async function initDB() {
       por TEXT NOT NULL DEFAULT '',
       creado TIMESTAMPTZ DEFAULT NOW()
     );
+    CREATE TABLE IF NOT EXISTS aclaraciones (
+      clave TEXT PRIMARY KEY,
+      placa TEXT NOT NULL,
+      nota TEXT NOT NULL DEFAULT '',
+      por TEXT NOT NULL DEFAULT '',
+      fecha TIMESTAMPTZ DEFAULT NOW()
+    );
     INSERT INTO config (key, value) VALUES ('gastos_meta', '{}') ON CONFLICT (key) DO NOTHING;
     INSERT INTO config (key, value) VALUES ('flota_actual', '{}') ON CONFLICT (key) DO NOTHING;
   `);
@@ -343,6 +350,30 @@ app.delete('/api/revisiones/:id', requireAdmin, seguro(async (req, res) => {
   if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Revisión no válida' });
   const { rowCount } = await pool.query('DELETE FROM revisiones WHERE id=$1', [id]);
   res.json({ ok: true, borradas: rowCount });
+}));
+
+// Trabajos de taller marcados como aclarados en la revisión técnica de Mi taller.
+// clave = PLACA|AAAA-MM-DD|monto del trabajo (así sigue valiendo aunque el Excel se vuelva a subir).
+const CLAVE_OK = /^[A-Z0-9]{3,12}\|\d{4}-\d{2}-\d{2}\|\d{1,9}(\.\d{1,2})?$/;
+app.get('/api/aclaraciones', requireAdmin, seguro(async (req, res) => {
+  const { rows } = await pool.query('SELECT clave, placa, nota, por, fecha FROM aclaraciones ORDER BY fecha DESC');
+  res.json({ aclaraciones: rows });
+}));
+app.put('/api/aclaraciones', requireAdmin, seguro(async (req, res) => {
+  const clave = String(req.body?.clave || '');
+  const aclarado = req.body?.aclarado !== false;
+  const nota = String(req.body?.nota ?? '');
+  if (!CLAVE_OK.test(clave)) return res.status(400).json({ error: 'Trabajo no válido' });
+  if (nota.length > 2000) return res.status(400).json({ error: 'La nota es muy larga (máximo 2.000 caracteres)' });
+  if (!aclarado) {
+    await pool.query('DELETE FROM aclaraciones WHERE clave=$1', [clave]);
+    return res.json({ ok: true, clave, aclarado: false });
+  }
+  const { rows } = await pool.query(
+    `INSERT INTO aclaraciones (clave, placa, nota, por, fecha) VALUES ($1, $2, $3, $4, NOW())
+     ON CONFLICT (clave) DO UPDATE SET nota = EXCLUDED.nota, por = EXCLUDED.por, fecha = NOW()
+     RETURNING clave, placa, nota, por, fecha`, [clave, clave.split('|')[0], nota, req.user.username]);
+  res.json({ ok: true, aclarado: true, ...rows[0] });
 }));
 
 // Health check: también prueba la base para ver la causa sin entrar a los logs de Render

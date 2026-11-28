@@ -264,6 +264,15 @@ a.rev-box:hover{border-color:var(--c);transform:translateY(-1px);}
 .rev-box .btn{align-self:flex-start;margin-top:auto;}
 .link-x{background:none;border:none;color:var(--text3);font-size:11px;cursor:pointer;text-decoration:underline;}
 .link-x:hover{color:var(--red);}
+.aclarar b{display:block;font-size:11px;font-family:var(--mono);letter-spacing:.5px;text-transform:uppercase;color:var(--text3);margin:6px 0 3px}
+.aclarar ul{padding-left:18px;display:flex;flex-direction:column;gap:4px}
+.acl-acc{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-top:10px}
+.acl-ok{padding:6px 0;border-bottom:1px solid var(--border);font-size:12.5px}
+.acl-ok:last-child{border-bottom:0}
+.acl-ok span{color:var(--text2)}
+.desglose{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px 22px;font-size:13px;margin-top:6px}
+.desglose div span{display:block;color:var(--text3);font-size:11.5px}
+.crit-tabla td,.crit-tabla th{font-size:12.5px}
 .btn-ok{background:var(--amber);border-color:var(--amber);color:#000;font-weight:700;}
 .btn-ok:hover{color:#000;filter:brightness(1.08);}
 .form-rev{display:flex;gap:14px;flex-wrap:wrap;margin:18px 0 12px;}
@@ -339,8 +348,10 @@ table.hj td.box{border:1px solid #999;width:48px;}
 
 <script src="/taller.js"></script>
 <script src="/mecanico.js"></script>
+<script src="/taller-simple.js"></script>
+<script src="/taller-revision.js"></script>
 <script>
-const T = window.Taller, M = window.Mecanico;
+const T = window.Taller, M = window.Mecanico, S = window.TallerSimple, RV = window.TallerRevision;
 const fmt0 = new Intl.NumberFormat('es-BO', { maximumFractionDigits: 0 });
 const bs = v => 'Bs ' + fmt0.format(v);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -349,7 +360,9 @@ const goLogin = () => { ['togo_token', 'togo_user', 'togo_role'].forEach(k => lo
 const ROJO = 'var(--red)', AMBAR = 'var(--amber)', VERDE = 'var(--green)';
 const ESTADO = { ok: 'Al día', pronto: 'Pronto', toca: 'Pasó el plazo', sin: 'Sin registro', verificar: 'Verificar' };
 
-let CTX = null, NOTAS = new Map(), ACTIVAS = [], DIAG = new Map(), REVS = [];
+let CTX = null, NOTAS = new Map(), ACTIVAS = [], DIAG = new Map(), REVS = [], ACL = new Map();
+// Clave de un trabajo para marcarlo como aclarado: placa, fecha y monto (sobrevive a volver a subir el Excel)
+const claveTrabajo = (placa, r) => `${placa}|${r.fecha}|${Math.round(r.monto * 100) / 100}`;
 const LIB = { tipo: '', q: '' };
 
 async function api(path) {
@@ -378,7 +391,8 @@ async function cargar() {
   let d;
   try {
     [d] = await Promise.all([api('/api/gastos'), api('/api/notas').then(n => n.notas.forEach(x => NOTAS.set(x.placa, x))).catch(() => {}),
-      api('/api/revisiones').then(r => REVS = r.revisiones || []).catch(() => {})]);
+      api('/api/revisiones').then(r => REVS = r.revisiones || []).catch(() => {}),
+      api('/api/aclaraciones').then(r => (r.aclaraciones || []).forEach(a => ACL.set(a.clave, a))).catch(() => {})]);
   } catch (e) {
     document.getElementById('app').innerHTML = `<div class="estado">No se pudieron cargar los gastos.<br>${esc(e.message)}</div>`;
     return;
@@ -503,12 +517,44 @@ function vPendientes() {
   return `<div class="cab"><div><h2>Pendientes</h2><div class="sub">Lo que toca a cada vehículo · datos hasta ${T.fechaCorta(CTX.ref)} ${info('Sale de lo cargado en el Excel y de las revisiones registradas. El número es cuántos días pasaron desde el último registro de esa tarea. Un trabajo que se hizo y no se cargó aparece como pendiente: si es así, cárgalo en el Excel.')}</div></div>${segmento()}</div>
     <div class="cols">
       <section><div class="h3">${ico('llave')} Por vehículo</div><div class="lista-v">${tarjetas.map(t => t.html).join('')}</div></section>
-      <section><div class="h3">${ico('alerta')} Para revisar <span class="n">${revisar.length}</span> ${info('Hallazgos del mecánico virtual: toca una fila para ver el detalle.')}</div>
+      <section>${porAclarar()}<div class="h3">${ico('alerta')} Para revisar <span class="n">${revisar.length}</span> ${info('Hallazgos del mecánico virtual: toca una fila para ver el detalle.')}</div>
         ${revisar.length ? revisar.map(fila).join('') : `<div class="vacio">${ico('check')} Nada para revisar.</div>`}
         ${hist ? `<div class="h3">${ico('calendario')} Revisiones registradas</div><div class="hist-lista">${hist}</div>` : ''}</section>
     </div>
     <details class="fila plan-det" style="--c:var(--text3)"><summary><span class="dot"></span><span class="fila-t">Plan de mantenimiento de toda la flota</span><span class="fila-e">tabla</span></summary>
       <div class="fila-d">${planTablas()}</div></details>`;
+}
+
+// Trabajos grandes de los últimos 6 meses que la revisión técnica marcó "Revisar": quedan
+// pendientes hasta que se marquen como aclarados (con el respaldo recibido).
+function porAclarar() {
+  const revs = RV.revisionPeriodo(CTX, ACTIVAS.filter(v => pasaFiltro(v.placa)).map(v => v.placa), CTX.ref - 183)
+    .filter(x => x.rev.nivel === 'revisar').map(x => ({ ...x, clave: claveTrabajo(x.placa, x.r) }));
+  if (!revs.length) return '';
+  const abiertos = revs.filter(x => !ACL.has(x.clave)), cerrados = revs.filter(x => ACL.has(x.clave));
+  const lista = (t, l) => l.length ? `<b>${t}</b><ul>${l.map(s => `<li>${esc(s)}</li>`).join('')}</ul>` : '';
+  const trabajo = x => `${esc(x.r.que.slice(0, 2).map(t => t.nombre.split(':')[0]).join(' · '))} · ${T.fechaCorta(x.r.dia)} · ${bs(x.r.monto)}`;
+  return `<div class="h3">${ico('pregunta')} Trabajos por aclarar <span class="n">${abiertos.length}</span> ${info('Reparaciones grandes de los últimos 6 meses que la revisión técnica marcó para revisar. Siguen aquí hasta que se reciba el respaldo y se marquen como aclaradas. Los criterios están en la Biblioteca.')}</div>
+    ${abiertos.length ? abiertos.map(x => `<details class="fila" style="--c:var(--red)">
+      <summary><span class="dot"></span><span class="placa">${esc(x.placa)}</span><span class="fila-t">${trabajo(x)}</span><span class="fila-e">revisar</span></summary>
+      <div class="fila-d aclarar">${lista('Para aclarar', x.rev.aclarar)}${lista('Respaldo a pedir', x.rev.pedir)}
+        <div class="acl-acc"><button class="btn btn-ok" data-aclarar="${esc(x.clave)}">Marcar como aclarado</button><a href="/taller.html#vehiculo/${encodeURIComponent(x.placa)}">Ver el trabajo →</a></div></div></details>`).join('')
+      : `<div class="vacio">${ico('check')} Todos los trabajos marcados para revisar ya están aclarados.</div>`}
+    ${cerrados.length ? `<details class="fila" style="--c:var(--green)"><summary><span class="dot"></span><span class="fila-t">Aclarados</span><span class="fila-e">${cerrados.length}</span></summary>
+      <div class="fila-d">${cerrados.map(x => { const a = ACL.get(x.clave); return `<div class="acl-ok"><b>${esc(x.placa)}</b> · ${trabajo(x)}<br><span>Aclarado el ${esc(new Date(a.fecha).toLocaleDateString('es-BO'))}${a.por ? ' por ' + esc(a.por) : ''}${a.nota ? ': ' + esc(a.nota) : ''}</span> <button class="link-x" data-desaclarar="${esc(x.clave)}" title="Volver a pendiente">deshacer</button></div>`; }).join('')}</div></details>` : ''}`;
+}
+async function marcarAclarado(clave, aclarado) {
+  let nota = '';
+  if (aclarado) {
+    nota = prompt('¿Qué respaldo se recibió? (diagnóstico, pieza retirada, fotos, explicación del taller)');
+    if (nota === null) return;
+  } else if (!confirm('¿Volver a poner este trabajo como pendiente de aclarar?')) return;
+  try {
+    const d = await enviar('/api/aclaraciones', 'PUT', { clave, aclarado, nota: nota.trim() });
+    if (aclarado) ACL.set(clave, d); else ACL.delete(clave);
+    mostrar(true);
+    aviso(aclarado ? 'Trabajo marcado como aclarado' : 'Trabajo vuelto a pendiente');
+  } catch (e) { alert('No se pudo guardar: ' + e.message); }
 }
 
 // ── PERÍODO Y GESTIÓN ────────────────────────────────────────────────────────
@@ -586,6 +632,7 @@ function vGestion() {
       <div class="kpi" style="--c:var(--green)">${ico('aceite')}${comp(prev('antes'), prev('ahora'), x => x.toFixed(1).replace('.', ','), false)}<span>preventivos por vehículo al mes</span></div>
       <div class="kpi" style="--c:var(--blue)">${ico('check')}<b data-n="${resueltas}">0</b><span>de ${heredadas.length} pendientes heredados ya resueltos</span></div>
     </div>
+    ${desgloseGasto(G)}
     <div class="cols">
       <section><div class="h3">${ico('lista')} Lo que heredaste ${info(`Tareas que el ${T.fechaCorta(ini)} ya estaban atrasadas o no tenían ningún registro ("sin registro" quiere decir que no está cargada en el Excel, no que nunca se hizo). En verde, las que ya se hicieron en tu gestión. El mes que aparece es el del último registro antes de empezar.`)}</div>
         ${tarjetasHer || `<div class="vacio">${ico('check')} No había tareas atrasadas al empezar.</div>`}</section>
@@ -601,9 +648,42 @@ function vGestion() {
     <div class="tabla-scroll"><table class="plan"><thead><tr><th>Placa</th><th>Gasto / mes</th><th>Se pudo evitar</th><th>Preventivos / mes</th><th>Heredados resueltos</th></tr></thead><tbody>${tabla}</tbody></table></div>`;
 }
 
+// De dónde sale el gasto por mes: reparaciones grandes contra servicios y gastos menores, antes y
+// en la gestión, y cuánto de lo grande de la gestión está para revisar según la revisión técnica.
+function desgloseGasto(G) {
+  const tramo = (x, k) => k === 'antes' ? [-Infinity, x.g.reingreso ? x.g.reingreso.ultimoAntes : x.g.inicio - 1] : [x.g.inicio, Infinity];
+  const parte = k => G.filter(x => k === 'antes' ? x.g.hayAntes : x.g.hayAhora).reduce((acc, x) => {
+    const inf = x.g[k], [a, b] = tramo(x, k);
+    const grandes = S.trabajosDe(CTX, x.v.placa, a, b).filter(r => r.grande && r.mant).reduce((s, r) => s + r.monto, 0);
+    acc.total += inf.porMes; acc.grandes += Math.min(grandes, inf.total) / inf.meses;
+    return acc;
+  }, { total: 0, grandes: 0 });
+  const A = parte('antes'), B = parte('ahora');
+  if (!B.total) return '';
+  const revs = RV.revisionPeriodo(CTX, G.map(x => x.v.placa), Math.min(...G.map(x => x.g.inicio)));
+  const suma = n => revs.filter(x => x.rev.nivel === n).reduce((s, x) => s + x.r.monto, 0);
+  const totalGr = revs.reduce((s, x) => s + x.r.monto, 0);
+  const sube = B.total - A.total, subeGr = B.grandes - A.grandes;
+  const fila = (t, a, b) => `<div><b>${bs(a)} → ${bs(b)}</b> por mes<span>${t}</span></div>`;
+  return `<div class="banner" style="display:block;margin-top:14px">
+    <b>De dónde sale el gasto por mes ${info('Reparaciones grandes: trabajos de más de Bs 300 en motos o Bs 800 en furgones que no son preventivos. El resto son servicios, preventivos y gastos menores. La revisión técnica es la misma de la vista sencilla de Mi taller.')}</b>
+    <div class="desglose">
+      ${fila('Reparaciones grandes', A.grandes, B.grandes)}
+      ${fila('Servicios, preventivos y gastos menores', A.total - A.grandes, B.total - B.grandes)}
+      <div><b>${totalGr ? Math.round(suma('revisar') / totalGr * 100) : 0}% para revisar</b><span>De ${bs(totalGr)} en reparaciones grandes de tu gestión: ${bs(suma('conforme'))} conformes, ${bs(suma('observar'))} con observaciones y ${bs(suma('revisar'))} para revisar.</span></div>
+    </div>
+    ${A.total && sube > 0 ? `<span style="display:block;margin-top:8px">El gasto subió ${bs(sube)} por mes. ${subeGr >= sube
+      ? `Toda la subida viene de reparaciones grandes (+${bs(subeGr)} por mes); los servicios y gastos menores ${subeGr > sube ? `bajaron ${bs(subeGr - sube)} por mes` : 'se mantuvieron'}.`
+      : subeGr > 0 ? `${Math.round(subeGr / sube * 100)}% de la subida viene de reparaciones grandes (+${bs(subeGr)} por mes) y el resto de servicios y gastos menores.`
+      : 'Las reparaciones grandes no subieron: la subida viene de servicios y gastos menores.'} <a href="/taller.html">Ver la revisión técnica →</a></span>` : ''}
+  </div>`;
+}
+
 // Después de dibujar: filtros, contadores animados y atajos
 function despues() {
   document.querySelectorAll('#seg button').forEach(b => b.onclick = () => { FILTRO.tipo = b.dataset.t; mostrar(true); });
+  document.querySelectorAll('[data-aclarar]').forEach(b => b.onclick = () => marcarAclarado(b.dataset.aclarar, true));
+  document.querySelectorAll('[data-desaclarar]').forEach(b => b.onclick = () => marcarAclarado(b.dataset.desaclarar, false));
   const gi = document.getElementById('gesIni');
   if (gi) gi.onchange = () => { if (!gi.value) return; try { localStorage.setItem('togo_gestion', gi.value); } catch {} mostrar(true); };
   document.querySelectorAll('[data-ir]').forEach(a => a.onclick = e => { e.preventDefault(); document.getElementById(a.dataset.ir)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
@@ -649,7 +729,31 @@ function vBiblioteca() {
       <input class="buscar" id="libQ" placeholder="Buscar: embrague, recalienta, pinchazo…" value="${esc(LIB.q)}"></div>
     <div class="h3">Los vehículos de la flota</div>
     <div class="grid-veh">${Object.entries(M.VEHICULOS).map(([k, x]) => `<div class="ficha"><b>${esc(x.nombre)}</b><ul style="margin-top:8px">${x.ficha.map(f => `<li style="font-size:12.5px">${esc(f)}</li>`).join('')}</ul></div>`).join('')}</div>
+    ${criteriosRevision()}
     <div class="h3">Piezas y sistemas</div><div id="libLista"></div>${pie()}`;
+}
+// Los criterios con que la revisión técnica evalúa cada trabajo grande, y sus referencias
+function criteriosRevision() {
+  const tabla = tipo => `<div class="tabla-scroll"><table class="plan crit-tabla"><thead><tr><th>Trabajo</th><th>Debería durar al menos</th><th>Respaldo que conviene pedir</th></tr></thead><tbody>
+    ${Object.entries(RV.REF[tipo]).map(([id, r]) => { const t = S.TRABAJOS[tipo].find(x => x.id === id);
+      return `<tr><td>${esc(t ? t.nombre : id)}</td><td>${[r.dias ? fmt0.format(r.dias) + ' días' : '', r.km ? fmt0.format(r.km) + ' km' : ''].filter(Boolean).join(' o ')}</td><td>${esc(r.respaldo)}</td></tr>`; }).join('')}
+  </tbody></table></div>`;
+  return `<div class="h3">Cómo se revisa un trabajo grande</div>
+    <div class="ficha" style="font-size:13px;line-height:1.6">
+      <p>Cada reparación grande (más de Bs 300 en motos o Bs 800 en furgones, que no sea preventivo) se compara con datos del propio registro de gastos. Cada punto suma: <b>Conforme</b> si no hay nada que aclarar, <b>Con observaciones</b> con 1 o 2 puntos, <b>Revisar</b> con 3 o más.</p>
+      <ul style="margin-top:8px;display:flex;flex-direction:column;gap:5px">
+        <li><b>Vida útil (2 o 3 puntos).</b> La misma pieza ya se había cambiado y duró menos de la referencia de la tabla (3 puntos si duró menos de la mitad).</li>
+        <li><b>Costo (1 o 2 puntos).</b> Comparado con la mediana de ese mismo trabajo en la flota, con al menos 5 casos: 1,3 veces o más suma 1 punto y 1,6 veces o más suma 2 (1,6 y 2 veces si la orden junta 3 o más sistemas).</li>
+        <li><b>Alcance (1 punto).</b> Una sola orden con 4 o más sistemas distintos.</li>
+        <li><b>Gastos cercanos (1 punto).</b> Otros gastos de taller del mismo vehículo en la misma semana (los del mismo día cuentan como la misma orden).</li>
+        <li><b>Reparación relacionada (1 punto).</b> Otra reparación grande de un sistema relacionado en los 30 días anteriores (en motos: motor, distribución, embrague, caja y carburador; en furgones: motor, distribución, retenes y enfriamiento, o embrague y caja).</li>
+        <li><b>Flota (1 punto).</b> El mismo trabajo caro (motor, distribución, embrague o caja) en 3 o más vehículos en el mismo mes.</li>
+        <li><b>Trazabilidad (sin puntos).</b> Si falta el N° de proforma o el kilometraje, se anota y se pide en la próxima proforma.</li>
+      </ul>
+      <p style="margin-top:8px;color:var(--text2)">"Revisar" no quiere decir que el trabajo esté mal: quiere decir que conviene tener el respaldo antes de dar el visto bueno. Cuando llega, se marca como aclarado en Pendientes.</p>
+    </div>
+    <div class="h3">Referencias por trabajo · motos</div>${tabla('moto')}
+    <div class="h3">Referencias por trabajo · furgones</div>${tabla('furgon')}`;
 }
 function armarBiblioteca() {
   const pintar = () => {

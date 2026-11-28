@@ -145,6 +145,8 @@ const leer = (k, d) => { try { return localStorage.getItem(k) || d; } catch { re
 const guardar = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 
 let CTX = null, ACTIVAS = [];
+const ACL = new Map();
+const claveTrabajo = (placa, r) => `${placa}|${r.fecha}|${Math.round(r.monto * 100) / 100}`;
 const F = { per: leer('togo_taller_per', '3'), tipo: leer('togo_taller_tipo', '') };
 const PERIODOS = [['3', 'Últimos 3 meses'], ['6', 'Últimos 6 meses'], ['anio', 'Este año']];
 
@@ -171,6 +173,8 @@ async function cargar() {
   try { d = await api('/api/gastos'); }
   catch (e) { app().innerHTML = `<div class="estado">No se pudieron cargar los gastos.<br>${esc(e.message)}</div>`; return; }
   finally { clearInterval(espera); }
+  // Trabajos ya aclarados (se marcan en la vista completa, pestaña Pendientes)
+  await api('/api/aclaraciones').then(r => (r.aclaraciones || []).forEach(a => ACL.set(a.clave, a))).catch(() => {});
   CTX = T.preparar(d.rows, d.flota?.placas || []);
   ACTIVAS = M.activas(CTX);
   window.addEventListener('hashchange', mostrar);
@@ -273,9 +277,10 @@ function vVehiculo(placa) {
   const revs = grandes.map(r => ({ placa, r, rev: RV.revisar(CTX, placa, r) }));
   const doc = r => r.doc ? `Doc. ${esc(r.doc)}` : 'Sin N° de documento';
   const lista = (cls, titulo, items) => items.length ? `<div class="puntos"><h6>${titulo}</h6><ul>${items.map(t => `<li class="${cls}"><span>${esc(t)}</span></li>`).join('')}</ul></div>` : '';
-  const veredicto = rv => { const N = RV.NIVEL[rv.nivel];
+  const veredicto = (rv, r) => { const N = RV.NIVEL[rv.nivel], a = rv.nivel !== 'conforme' && ACL.get(claveTrabajo(placa, r));
     return `<div class="veredicto" style="--c:${N.c}">
       <div class="vt"><span class="badge" style="--c:${N.c}">${N.t}</span><span>${N.d}</span></div>
+      ${a ? `<div class="vt"><span class="badge" style="--c:var(--green)">Aclarado</span><span>${esc(new Date(a.fecha).toLocaleDateString('es-BO'))}${a.nota ? ': ' + esc(a.nota) : ''}</span></div>` : ''}
       ${lista('p-ac', 'Para aclarar', rv.aclarar)}
       ${lista('p-ok', 'Lo que respalda el trabajo', rv.aFavor)}
       ${lista('p-fa', 'Falta en el registro', rv.faltan)}
@@ -288,7 +293,7 @@ function vVehiculo(placa) {
         <dt>Qué estaba fallando</dt><dd>${esc(t.falla)}</dd>
         <dt>Por qué pasa</dt><dd>${esc(t.pasa)}</dd>
         <dt>Por qué había que hacerlo</dt><dd>${esc(t.justifica)}</dd></dl></div>`).join('')}
-      ${veredicto(revs[i].rev)}
+      ${veredicto(revs[i].rev, r)}
     </article>`;
   const cuenta = n => revs.filter(x => x.rev.nivel === n).length;
   return `<a class="btn volver" href="#">← Vehículos</a>
