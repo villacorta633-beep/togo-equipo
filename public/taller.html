@@ -72,6 +72,32 @@ tr:last-child td{border-bottom:0}
 .recs li{display:grid;grid-template-columns:28px 1fr;gap:10px;max-width:76ch}
 .recs li::before{counter-increment:r;content:counter(r);font-family:var(--mono);font-size:12px;color:var(--amber);border:1px solid var(--amber);border-radius:50%;width:24px;height:24px;display:flex;align-items:center;justify-content:center}
 .vacio{color:var(--text3);font-size:13px;padding:8px 0}
+/* Revisión técnica */
+.rev-kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.rev-kpi{background:var(--bg2);border:1px solid var(--border);border-left:3px solid var(--c);border-radius:8px;padding:12px 14px;min-width:0}
+.rev-kpi b{display:block;font-family:var(--mono);font-size:20px;font-weight:500}
+.rev-kpi span{font-size:12px;color:var(--text2)}
+.rev-kpi em{display:block;font-style:normal;font-size:11.5px;color:var(--text3);margin-top:2px}
+.lista-rev{display:flex;flex-direction:column;border:1px solid var(--border);border-radius:8px;overflow:hidden;margin-top:12px}
+.lista-rev a{display:grid;grid-template-columns:120px 1fr auto;gap:12px;align-items:baseline;padding:10px 14px;text-decoration:none;border-bottom:1px solid var(--border);background:var(--bg2)}
+.lista-rev a:last-child{border-bottom:0}
+.lista-rev a:hover,.lista-rev a:focus-visible{background:var(--bg3);outline:none}
+.lista-rev .q{font-size:13px;min-width:0}
+.lista-rev .q small{display:block;color:var(--text3);font-size:12px;margin-top:2px}
+.badge{display:inline-block;font-size:11px;font-weight:600;padding:2px 8px;border-radius:10px;color:var(--c);background:color-mix(in srgb,var(--c) 14%,transparent);white-space:nowrap}
+.veredicto{display:flex;flex-direction:column;gap:10px;border:1px solid var(--border);border-left:3px solid var(--c);border-radius:6px;padding:12px 14px;background:var(--bg3)}
+.veredicto .vt{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.veredicto .vt span{font-size:12.5px;color:var(--text2)}
+.puntos h6{font-size:10.5px;font-family:var(--mono);letter-spacing:.5px;text-transform:uppercase;color:var(--text3);font-weight:600;margin-bottom:4px}
+.puntos ul{list-style:none;display:flex;flex-direction:column;gap:5px;font-size:13px;max-width:78ch}
+.puntos li{display:grid;grid-template-columns:16px 1fr;gap:6px}
+.puntos li::before{content:var(--m);color:var(--mc);font-weight:700}
+.p-ok{--m:'✓';--mc:var(--green)}
+.p-ac{--m:'!';--mc:var(--amber)}
+.p-pi{--m:'→';--mc:var(--text2)}
+.p-fa{--m:'·';--mc:var(--text3)}
+.criterios{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:8px 18px;font-size:12.5px;color:var(--text2);margin-top:8px}
+.criterios b{color:var(--text);font-weight:600}
 .pie{margin-top:30px;padding-top:14px;border-top:1px solid var(--border);font-size:12px;color:var(--text3);max-width:80ch}
 @media (max-width:720px){
   .wrap{padding:16px 16px 48px}
@@ -79,6 +105,16 @@ tr:last-child td{border-bottom:0}
   .kpis{grid-template-columns:1fr}
   .causa dl{grid-template-columns:1fr}
   .causa dd{margin-bottom:6px}
+  .rev-kpis{grid-template-columns:1fr}
+  .lista-rev a{grid-template-columns:1fr auto}
+  .lista-rev .q{grid-column:1/-1;grid-row:2}
+}
+/* Impresión: fondo blanco para entregar el informe en papel o PDF */
+@media print{
+  :root{--bg:#fff;--bg2:#fff;--bg3:#f4f4f4;--border:#ccc;--border2:#bbb;--text:#111;--text2:#333;--text3:#666;--amber:#9a5b00;--green:#1d7a52;--red:#b3261e;--corr:#b3261e}
+  .header,.filtros,.volver,.no-print{display:none!important}
+  .trabajo,.veredicto,.kpi,.rev-kpi{break-inside:avoid}
+  .wrap{max-width:none;padding:0}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -88,6 +124,7 @@ tr:last-child td{border-bottom:0}
   <a class="logo" href="/">TOGO</a>
   <div class="titulo"><b>Mi taller</b></div>
   <span class="sep"></span>
+  <button class="btn" onclick="window.print()">Imprimir / PDF</button>
   <a class="btn" href="/taller-completo.html">Vista completa</a>
   <a class="btn" href="/">← Gastos</a>
 </div>
@@ -96,8 +133,9 @@ tr:last-child td{border-bottom:0}
 <script src="/taller.js"></script>
 <script src="/mecanico.js"></script>
 <script src="/taller-simple.js"></script>
+<script src="/taller-revision.js"></script>
 <script>
-const T = window.Taller, M = window.Mecanico, S = window.TallerSimple;
+const T = window.Taller, M = window.Mecanico, S = window.TallerSimple, RV = window.TallerRevision;
 const fmt0 = new Intl.NumberFormat('es-BO', { maximumFractionDigits: 0 });
 const bs = v => 'Bs ' + fmt0.format(v);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -175,18 +213,54 @@ function vLista() {
     const tr = S.trabajosDe(CTX, v.placa, d0);
     return { v, tr, grandes: tr.filter(r => r.grande), total: tr.reduce((s, r) => s + r.monto, 0) };
   }).sort((a, b) => b.grandes.length - a.grandes.length || b.total - a.total);
+  // Revisión técnica de todos los trabajos grandes del período (de los vehículos que se muestran)
+  const revs = RV.revisionPeriodo(CTX, datos.map(x => x.v.placa), d0);
+  const porPlaca = new Map();
+  revs.forEach(x => { const p = porPlaca.get(x.placa) || { revisar: 0, observar: 0 }; if (x.rev.nivel !== 'conforme') p[x.rev.nivel]++; porPlaca.set(x.placa, p); });
   const card = ({ v, grandes, total }) => {
-    const e = estadoDe(grandes), g = grandes[0];
+    const e = estadoDe(grandes), g = grandes[0], p = porPlaca.get(v.placa);
+    const marca = p && p.revisar ? `<span class="badge" style="--c:var(--red)">${p.revisar} para revisar</span>` : p && p.observar ? `<span class="badge" style="--c:var(--amber)">${p.observar} con observaciones</span>` : '';
     return `<a class="card" style="--c:${e.c}" href="#vehiculo/${encodeURIComponent(v.placa)}">
       <div class="card-top"><span class="placa">${esc(v.placa)}</span><span class="monto">${bs(total)}</span></div>
       <div class="m">${esc(v.etiqueta)}${v.proxi ? ' · ' + esc(v.proxi) : ''}</div>
-      <span class="chip">${e.t}</span>
+      <div style="display:flex;gap:6px;flex-wrap:wrap"><span class="chip">${e.t}</span>${marca}</div>
       <div class="ult">${g ? `Último: <b>${esc(g.que[0].nombre.split(':')[0])}</b> · ${T.fechaCorta(g.dia)}` : 'Sin reparaciones en el período'}</div>
     </a>`;
   };
   return `<div class="cab"><div><h2>Vehículos</h2><div class="sub">Gasto de taller en ${esc(periodoTxt())}, sin combustible. Toca una tarjeta para ver qué se le hizo, por qué y qué hacer de aquí en adelante.</div></div>${filtros()}</div>
-    ${datos.length ? `<div class="grid">${datos.map(card).join('')}</div>` : '<div class="vacio">No hay vehículos con gastos en este período.</div>'}`;
+    ${panelRevision(revs)}
+    <div class="h3">Vehículos</div>
+    ${datos.length ? `<div class="grid">${datos.map(card).join('')}</div>` : '<div class="vacio">No hay vehículos con gastos en este período.</div>'}
+    ${pieCriterios()}`;
 }
+
+// Resumen de la revisión técnica del período: cuántos trabajos están respaldados y cuáles aclarar
+function panelRevision(revs) {
+  if (!revs.length) return '';
+  const k = n => { const a = revs.filter(x => x.rev.nivel === n); return { n: a.length, m: a.reduce((s, x) => s + x.r.monto, 0) }; };
+  const tile = n => { const x = k(n), N = RV.NIVEL[n]; return `<div class="rev-kpi" style="--c:${N.c}"><b>${x.n}</b><span>${N.t} · ${bs(x.m)}</span><em>${N.d}</em></div>`; };
+  const aclarar = revs.filter(x => x.rev.nivel !== 'conforme');
+  const tipo = F.tipo || (revs.every(x => CTX.veh.get(x.placa).tipo === 'furgon') ? 'furgon' : 'moto');
+  return `<div class="h3">Revisión técnica de los trabajos grandes</div>
+    <div class="rev-kpis">${tile('conforme')}${tile('observar')}${tile('revisar')}</div>
+    ${aclarar.length ? `<div class="lista-rev">${aclarar.map(x => { const N = RV.NIVEL[x.rev.nivel];
+      return `<a href="#vehiculo/${encodeURIComponent(x.placa)}"><span class="placa">${esc(x.placa)}</span>
+        <span class="q">${esc(x.r.que.slice(0, 2).map(t => t.nombre.split(':')[0]).join(' · '))} · ${T.fechaCorta(x.r.dia)} · ${bs(x.r.monto)}<small>${esc(x.rev.aclarar[0] || '')}</small></span>
+        <span class="badge" style="--c:${N.c}">${N.t}</span></a>`; }).join('')}</div>` : ''}
+    <div class="h3">Antes de aprobar el próximo trabajo grande</div>
+    <ol class="recs">${RV.controles(revs, tipo).map(t => `<li><span>${esc(t)}</span></li>`).join('')}</ol>`;
+}
+
+const pieCriterios = () => `<div class="pie"><b>Cómo se revisa cada trabajo grande.</b> Se compara con datos del propio registro de gastos:
+  <div class="criterios">
+    <div><b>Vida útil.</b> Si la misma pieza ya se había cambiado y duró bastante menos de lo normal para un vehículo de reparto.</div>
+    <div><b>Costo.</b> Si cuesta mucho más que la mediana de ese mismo trabajo en la flota (con al menos 5 casos para comparar).</div>
+    <div><b>Alcance.</b> Si una sola orden junta cuatro o más sistemas distintos.</div>
+    <div><b>Gastos cercanos.</b> Si hubo otros gastos de taller del mismo vehículo en la misma semana, u otra reparación grande en el último mes.</div>
+    <div><b>Flota.</b> Si el mismo trabajo grande se hizo a varios vehículos en el mismo mes.</div>
+    <div><b>Trazabilidad.</b> Si tiene N° de proforma o factura y kilometraje.</div>
+  </div>
+  <p style="margin-top:8px">"Revisar" no significa que el trabajo esté mal: significa que conviene tener el respaldo (diagnóstico, pieza retirada, kilometraje) antes de dar el visto bueno. Las vidas útiles son referencias de taller y no reemplazan el diagnóstico del mecánico.</p></div>`;
 
 // ── INFORME DE UN VEHÍCULO ───────────────────────────────────────────────────
 function vVehiculo(placa) {
@@ -196,15 +270,27 @@ function vVehiculo(placa) {
   const total = tr.reduce((s, r) => s + r.monto, 0);
   const km = [...v.filas].reverse().find(r => +r.km > 0);
   const recs = S.recomendaciones(CTX, placa, d0);
+  const revs = grandes.map(r => ({ placa, r, rev: RV.revisar(CTX, placa, r) }));
   const doc = r => r.doc ? `Doc. ${esc(r.doc)}` : 'Sin N° de documento';
-  const bloque = r => `<article class="trabajo">
-      <div class="tr-top"><div><h4>${esc(r.que.slice(0, 2).map(t => t.nombre).join(' · '))}</h4><div class="tr-meta">${T.fechaCorta(r.dia)} · ${esc(r.tipo)} · ${doc(r)}</div></div><span class="monto">${bs(r.monto)}</span></div>
+  const lista = (cls, titulo, items) => items.length ? `<div class="puntos"><h6>${titulo}</h6><ul>${items.map(t => `<li class="${cls}"><span>${esc(t)}</span></li>`).join('')}</ul></div>` : '';
+  const veredicto = rv => { const N = RV.NIVEL[rv.nivel];
+    return `<div class="veredicto" style="--c:${N.c}">
+      <div class="vt"><span class="badge" style="--c:${N.c}">${N.t}</span><span>${N.d}</span></div>
+      ${lista('p-ac', 'Para aclarar', rv.aclarar)}
+      ${lista('p-ok', 'Lo que respalda el trabajo', rv.aFavor)}
+      ${lista('p-fa', 'Falta en el registro', rv.faltan)}
+      ${lista('p-pi', 'Respaldo que conviene tener', rv.pedir)}
+    </div>`; };
+  const bloque = (r, i) => `<article class="trabajo">
+      <div class="tr-top"><div><h4>${esc(r.que.slice(0, 2).map(t => t.nombre).join(' · '))}</h4><div class="tr-meta">${T.fechaCorta(r.dia)} · ${esc(r.tipo)} · ${doc(r)}${revs[i].rev.km ? ` · ${fmt0.format(revs[i].rev.km)} km` : ''}</div></div><span class="monto">${bs(r.monto)}</span></div>
       <div class="tr-desc">${esc(r.descripcion)}</div>
       ${r.que.slice(0, 2).map(t => `<div class="causa"><h5>${esc(t.nombre)}</h5><dl>
         <dt>Qué estaba fallando</dt><dd>${esc(t.falla)}</dd>
         <dt>Por qué pasa</dt><dd>${esc(t.pasa)}</dd>
         <dt>Por qué había que hacerlo</dt><dd>${esc(t.justifica)}</dd></dl></div>`).join('')}
+      ${veredicto(revs[i].rev)}
     </article>`;
+  const cuenta = n => revs.filter(x => x.rev.nivel === n).length;
   return `<a class="btn volver" href="#">← Vehículos</a>
     <div class="cab"><div><h2>${esc(placa)}</h2><div class="sub">${esc(v.etiqueta)}${v.proxi ? ' · ' + esc(v.proxi) : ''}${km ? ` · último km registrado: ${fmt0.format(+km.km)} (${T.fechaCorta(km.dia)})` : ''}</div></div>${filtros(false)}</div>
     <div class="kpis">
@@ -212,7 +298,8 @@ function vVehiculo(placa) {
       <div class="kpi"><b>${grandes.length}</b><span>${grandes.length === 1 ? 'trabajo grande' : 'trabajos grandes'} (${bs(grandes.reduce((s, r) => s + r.monto, 0))})</span></div>
       <div class="kpi"><b>${menores.length}</b><span>servicios y gastos menores (${bs(menores.reduce((s, r) => s + r.monto, 0))})</span></div>
     </div>
-    <div class="h3">Trabajos grandes y por qué se hicieron</div>
+    ${revs.length ? `<div class="h3">Revisión técnica</div><div class="rev-kpis">${['conforme', 'observar', 'revisar'].map(n => `<div class="rev-kpi" style="--c:${RV.NIVEL[n].c}"><b>${cuenta(n)}</b><span>${RV.NIVEL[n].t}</span><em>${RV.NIVEL[n].d}</em></div>`).join('')}</div>` : ''}
+    <div class="h3">Trabajos grandes: por qué se hicieron y cómo se revisan</div>
     ${grandes.length ? grandes.map(bloque).join('') : '<div class="vacio">No hubo reparaciones grandes en este período.</div>'}
     <div class="h3">Servicios y gastos menores</div>
     ${menores.length ? `<div class="tabla"><table><thead><tr><th>Fecha</th><th>Tipo</th><th>Detalle</th><th class="r">Bs</th></tr></thead><tbody>
@@ -220,6 +307,8 @@ function vVehiculo(placa) {
     </tbody></table></div>` : '<div class="vacio">Sin gastos menores en este período.</div>'}
     <div class="h3">Recomendaciones para adelante</div>
     <ol class="recs">${recs.map(t => `<li><span>${esc(t)}</span></li>`).join('')}</ol>
+    ${revs.length ? `<div class="h3">Antes de aprobar el próximo trabajo grande</div><ol class="recs">${RV.controles(revs, v.tipo).map(t => `<li><span>${esc(t)}</span></li>`).join('')}</ol>` : ''}
+    ${pieCriterios()}
     <div class="pie">Las explicaciones salen de las piezas que nombra cada proforma o descripción del Excel de gastos y de cómo trabajan esas piezas en un vehículo de reparto. No reemplazan el diagnóstico del mecánico. No se usan los cambios de aceite para sacar conclusiones, porque puede haber registros que falten.</div>`;
 }
 
