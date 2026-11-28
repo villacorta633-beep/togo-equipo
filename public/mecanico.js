@@ -739,35 +739,31 @@ function gestion(ctx, placa, inicioGestion) {
   return { placa, inicio, reingreso, antes, ahora, hayAntes: aFin - aIni >= 60, hayAhora: bFin - bIni >= 30,
     evitableAntes: evitable(antes), evitableAhora: evitable(ahora),
     prevAntes: prevPorMes(aIni, aFin), prevAhora: prevPorMes(bIni, bFin),
-    heredadas, vienen, propios };
+    heredadas, vienen, propios,
+    // Reparaciones de la gestión cuya causa no se puede saber porque faltan proformas del taller
+    sinDatos: ahora.hallazgos.filter(h => h.causa === 'datos' && /faltan datos para saber la causa/.test(h.titulo) && (h.ultimo || 0) >= inicio) };
 }
 
 // ── Proformas del taller que faltan en el Excel ─────────────────────────────
-// El taller de motos numera sus proformas en orden (FACT / RECIBO). Si en la serie faltan
-// números sueltos, son trabajos pagados que no se cargaron (pueden ser cambios de aceite).
-// Los saltos grandes (más de 15 seguidos) se toman como cambio de talonario, no como faltantes.
+// Los huecos de la serie de proformas los calcula Taller.preparar (ctx.huecos).
 function proformasFaltantes(ctx, desde = -Infinity) {
-  // Proformas del taller: las de las motos (de 2 o 3 cifras) y las de furgones que dicen "(FACT. n)"
-  const dia = new Map();
-  [...ctx.veh.values()].forEach(v => v.filas.forEach(r => {
-    if (['GASOLINA', 'GNV'].includes(r.tipo)) return;
-    const doc = String(r.doc || '').trim();
-    if (!/^0*\d{2,3}$/.test(doc) || +doc < 85) return;
-    if (v.tipo !== 'moto' && !/\(FACT\. \d+\)/.test(r.d)) return;
-    dia.set(+doc, Math.max(dia.get(+doc) ?? -Infinity, r.dia));
-  }));
-  const nums = [...dia.keys()].sort((a, b) => a - b);
-  // La serie del taller es densa: un hueco cuenta solo si alrededor (±12) hay al menos 8 proformas cargadas.
-  // Así no se mezclan los recibos sueltos de otros negocios que caen en el mismo rango de números.
-  const densa = n => nums.filter(x => Math.abs(x - n) <= 12).length >= 8;
-  const faltan = [];
-  for (let i = 1; i < nums.length; i++) {
-    const hueco = nums[i] - nums[i - 1] - 1;
-    // Solo los huecos que terminan dentro del período mirado
-    if (hueco > 0 && hueco <= 15 && dia.get(nums[i]) >= desde && densa(nums[i - 1]) && densa(nums[i]))
-      for (let n = nums[i - 1] + 1; n < nums[i]; n++) faltan.push(n);
-  }
-  return faltan;
+  return (ctx.huecos || []).filter(h => h.hasta >= desde).map(h => h.n);
+}
+// Proformas del lote del 17/03/2026 que F&M sí facturó (factura N.º = valor) pero de las que no
+// llegó la proforma con la placa. Sale de la auditoría de facturas de motos del 27/11/2026
+// (FACTURA MANT. MOTOSREGISTRO DE AUDITORIA - FACTURAS MOTOS 2026.xlsx). Cuando se carguen
+// con su placa dejan de aparecer como faltantes solas.
+const FACTURADAS_SIN_PLACA = { 255: 163, 257: 165, 261: 169, 266: 174, 268: 176, 269: 177, 270: 178, 271: 179, 272: 180,
+  273: 181, 275: 183, 276: 184, 277: 185, 278: 186, 280: 188, 281: 189, 282: 190, 283: 191 };
+// Las faltantes separadas por qué hacer con cada una:
+//   facturadas: hay factura de F&M, falta saber la moto · recientes: trabajos de las últimas
+//   semanas que el taller todavía no factura · otras: no llegaron, hay que pedirlas.
+function proformasFaltantesGrupos(ctx, desde = -Infinity) {
+  const l = (ctx.huecos || []).filter(h => h.hasta >= desde);
+  const facturadas = l.filter(h => FACTURADAS_SIN_PLACA[h.n]).map(h => ({ n: h.n, factura: FACTURADAS_SIN_PLACA[h.n] }));
+  const recientes = l.filter(h => !FACTURADAS_SIN_PLACA[h.n] && h.desde >= ctx.ref - 45).map(h => h.n);
+  const otras = l.filter(h => !FACTURADAS_SIN_PLACA[h.n] && h.desde < ctx.ref - 45).map(h => h.n);
+  return { total: l.length, facturadas, recientes, otras };
 }
 
 // ── Lo de hoy: qué hacer y qué revisar en los vehículos que están trabajando ─
@@ -815,7 +811,7 @@ function hoy(ctx, placas, revs = []) {
 // Placas que están trabajando: la flota actual, o las que tuvieron gastos en los últimos 90 días
 const activas = ctx => [...ctx.veh.values()].filter(v => v.mant.length && (ctx.enFlota ? ctx.enFlota.has(v.placa) : v.ultimo >= ctx.ref - 90));
 
-const api = { VEHICULOS, PIEZAS, PLAN, REVISION, CADA_REVISION, EVITABLES, piezaDe, plan, cruzar, hoy, activas, agenda, ritmoKm, gestion, proformasFaltantes };
+const api = { VEHICULOS, PIEZAS, PLAN, REVISION, CADA_REVISION, EVITABLES, piezaDe, plan, cruzar, hoy, activas, agenda, ritmoKm, gestion, proformasFaltantes, proformasFaltantesGrupos, FACTURADAS_SIN_PLACA };
 global.Mecanico = api;
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

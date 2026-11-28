@@ -233,7 +233,46 @@ function preparar(rows, flota = []) {
     for (let d = a; d < b; d += 5) { n++; if (completo(tipo, d)) ok++; }
     return ok / n;
   };
-  return { veh, ref, enFlota: F.size ? new Set(F.keys()) : null, completo, parteCompleta };
+  const huecos = huecosProformas(veh);
+  // ¿Falta alguna proforma del taller entre los días a y b? (la proforma faltante cae entre la
+  // proforma cargada anterior y la siguiente; si ese tramo se cruza con [a, b], pudo ser de esos días)
+  const faltaProforma = (tipo, a, b) => tipo === 'moto' ? huecos.filter(h => h.desde < b && h.hasta > a) : [];
+  return { veh, ref, enFlota: F.size ? new Set(F.keys()) : null, completo, parteCompleta, huecos, faltaProforma };
+}
+
+// ── Proformas del taller que faltan en el Excel ─────────────────────────────
+// El taller de motos numera sus proformas en orden (FACT / RECIBO). Si en la serie faltan
+// números sueltos, son trabajos que no se cargaron (pueden ser cambios de aceite).
+// Los saltos grandes (más de 15 seguidos) se toman como cambio de talonario, no como faltantes.
+// Cada hueco dice entre qué días cae: desde la proforma cargada anterior hasta la siguiente.
+function huecosProformas(veh) {
+  const dia = new Map();
+  veh.forEach(v => v.filas.forEach(r => {
+    if (['GASOLINA', 'GNV'].includes(r.tipo)) return;
+    const doc = String(r.doc || '').trim();
+    if (!/^0*\d{2,3}$/.test(doc) || +doc < 85) return;
+    if (v.tipo !== 'moto' && !/\(FACT\. \d+\)/.test(r.d)) return;
+    dia.set(+doc, Math.max(dia.get(+doc) ?? -Infinity, r.dia));
+  }));
+  let nums = [...dia.keys()].sort((a, b) => a - b);
+  // Un número suelto de otra época (un recibo de 2024 con el mismo número que una proforma de 2026)
+  // no es parte de la serie: se saca si está a más de 120 días de sus dos vecinos.
+  const lejos = (x, y) => y == null || Math.abs(dia.get(x) - dia.get(y)) > 120;
+  nums = nums.filter((x, i) => !(lejos(x, nums[i - 1]) && lejos(x, nums[i + 1])));
+  // La serie del taller es densa: un hueco cuenta solo si alrededor (±12) hay al menos 8 proformas cargadas.
+  // Así no se mezclan los recibos sueltos de otros negocios que caen en el mismo rango de números.
+  const densa = n => nums.filter(x => Math.abs(x - n) <= 12).length >= 8;
+  const out = [];
+  for (let i = 1; i < nums.length; i++) {
+    const hueco = nums[i] - nums[i - 1] - 1;
+    if (hueco > 0 && hueco <= 15 && densa(nums[i - 1]) && densa(nums[i]))
+      for (let n = nums[i - 1] + 1; n < nums[i]; n++) {
+        const a = dia.get(nums[i - 1]), b = dia.get(nums[i]);
+        // Vecinos de años distintos (un recibo viejo con el mismo número) no forman un hueco de la serie
+        if (Math.abs(b - a) <= 120) out.push({ n, desde: Math.min(a, b), hasta: Math.max(a, b) });
+      }
+  }
+  return out;
 }
 
 // Gasto de mantenimiento por mes de cada vehículo del mismo tipo, para comparar
@@ -358,7 +397,14 @@ function informe(ctx, placa, { desde = -Infinity, hasta = Infinity } = {}) {
     const esperado = ACEITE_DIAS[v.tipo];
     const repetida = i > 0 && meses(e.dia - arr[i - 1].dia) < cMotor.vida[v.tipo];
     const confiable = ctx.parteCompleta(v.tipo, hA, hB) >= 0.6;
-    if (hueco > esperado * 2 && !confiable) {
+    // Proformas del taller que faltan justo en esos días: pudieron ser cambios de aceite no cargados
+    const sinCargar = ctx.faltaProforma ? ctx.faltaProforma(v.tipo, hA, hB) : [];
+    if (hueco > esperado * 2 && confiable && sinCargar.length) {
+      add({ ...base, causa: 'datos', nivel: 'medio', titulo: `Reparación mayor de motor (${cuando}): faltan datos para saber la causa`,
+        detalle: `Antes de esta reparación hay ${fmt0.format(hueco)} días sin cambio de aceite cargado (del ${fechaCorta(hA)} al ${fechaCorta(hB)}), pero en esos mismos días faltan en el Excel ${sinCargar.length === 1 ? 'la proforma' : 'las proformas'} N.º ${sinCargar.map(h => h.n).join(', ')} del taller, que pueden ser cambios de aceite de este vehículo. ` +
+          'Mientras falten, no se puede saber si fue descuido o desgaste normal.',
+        consejo: `Pedir al taller ${sinCargar.length === 1 ? 'la proforma' : 'las proformas'} N.º ${sinCargar.map(h => h.n).join(', ')} y cargarlas con su placa: si alguna es un cambio de aceite de este vehículo, el hueco se cierra.` });
+    } else if (hueco > esperado * 2 && !confiable) {
       add({ ...base, causa: 'desgaste', nivel: 'medio', titulo: `Reparación mayor de motor (${cuando})`,
         detalle: `Antes de esta reparación hay ${fmt0.format(hueco)} días sin cambio de aceite registrado, pero en esos meses tampoco aparecen los cambios de aceite de casi toda la flota: ` +
           'lo más probable es que falten registros, así que no se puede saber si fue descuido o desgaste.',
