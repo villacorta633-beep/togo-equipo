@@ -155,6 +155,9 @@ a.kpi:hover{border-color:var(--c);transform:translateY(-1px);}
 .banner .ico{color:var(--blue);width:22px;height:22px;}
 .banner b{display:block;font-size:13.5px;}
 .banner span{font-size:12px;color:var(--text2);}
+.banner ul.faltan{list-style:none;display:flex;flex-direction:column;gap:6px;margin:8px 0;font-size:12.5px}
+.banner ul.faltan li{border-left:3px solid var(--c);padding-left:10px}
+.banner ul.faltan b{display:inline;font-size:12.5px}
 .board{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:16px;align-items:start;}
 .ag-col{background:var(--bg2);border:1px solid var(--border);border-top:3px solid var(--c);border-radius:10px;min-height:120px;}
 .ag-col.c-rojo{--c:var(--red);} .ag-col.c-ambar{--c:var(--amber);} .ag-col.c-azul{--c:var(--blue);} .ag-col.c-gris{--c:#8a8a8a;}
@@ -541,13 +544,14 @@ function vGestion() {
   const resueltas = heredadas.filter(h => h.resuelta).length;
   const vienen = G.flatMap(x => x.g.vienen.map(h => ({ h, placa: x.v.placa })));
   const propios = G.flatMap(x => x.g.propios.map(h => ({ h, placa: x.v.placa })));
+  const sinDatos = G.flatMap(x => (x.g.sinDatos || []).map(h => ({ h, placa: x.v.placa })));
   const C = T.CAUSAS;
 
   const porPlaca = new Map();
   heredadas.forEach(h => { if (!porPlaca.has(h.placa)) porPlaca.set(h.placa, []); porPlaca.get(h.placa).push(h); });
   const tarjetasHer = [...porPlaca.entries()].map(([placa, l]) => `<a class="card-v" style="--c:${l.every(h => h.resuelta) ? 'var(--green)' : 'var(--amber)'}" href="${irVeh(placa)}">
       <div class="cv-top">${icoVeh(l[0].tipo)}<span class="placa">${esc(placa)}</span><span class="cv-sub">${l.filter(h => h.resuelta).length} de ${l.length} resueltas</span></div>
-      <div class="tchips">${l.map(h => `<span class="tchip ${h.resuelta ? 'verde' : h.critico ? 'azul' : ''}" title="${h.ultimoAntes ? `Último antes: ${T.fechaCorta(h.ultimoAntes.dia)}` : 'Sin ningún registro antes'}${h.resuelta ? ` · hecho el ${T.fechaCorta(h.resuelta.dia)}` : ''}">${h.resuelta ? ico('check') : ''}${esc(h.nombre.split(' (')[0])}${h.ultimoAntes ? ` <b>${T.fechaCorta(h.ultimoAntes.dia).slice(3)}</b>` : ' <b>nunca</b>'}</span>`).join('')}</div></a>`).join('');
+      <div class="tchips">${l.map(h => `<span class="tchip ${h.resuelta ? 'verde' : h.critico ? 'azul' : ''}" title="${h.ultimoAntes ? `Último antes: ${T.fechaCorta(h.ultimoAntes.dia)}` : 'Sin ningún registro antes'}${h.resuelta ? ` · hecho el ${T.fechaCorta(h.resuelta.dia)}` : ''}">${h.resuelta ? ico('check') : ''}${esc(h.nombre.split(' (')[0])}${h.ultimoAntes ? ` <b>${T.fechaCorta(h.ultimoAntes.dia).slice(3)}</b>` : ' <b>sin registro</b>'}</span>`).join('')}</div></a>`).join('');
   const filaH = ({ h, placa }, previo) => `<details class="fila" style="--c:${previo ? 'var(--blue)' : C[h.causa].color}">
       <summary><span class="dot"></span><span class="placa">${esc(placa)}</span><span class="fila-t">${esc(h.titulo)}</span><span class="fila-e">${previo ? 'desde ' + T.fechaCorta(h.causaDesde) : esc(C[h.causa].nombre)}</span></summary>
       <div class="fila-d">${previo ? `<b>La causa empezó el ${T.fechaCorta(h.causaDesde)}, antes de tu gestión.</b> ` : ''}${esc(h.detalle)} <a href="${irVeh(placa)}">Ver vehículo →</a></div></details>`;
@@ -561,9 +565,19 @@ function vGestion() {
       <div class="sub">Antes y desde el <label class="ini-g">${ico('calendario')}<input type="date" id="gesIni" value="${esc(iniTxt)}" max="${hoyISO()}"></label> ${info('Compara los vehículos que están trabajando antes y después de la fecha de inicio de tu gestión (la puedes cambiar). Todo sale de los gastos cargados en el Excel: si en un período faltan registros, la comparación pierde precisión.')}</div></div>${segmento()}</div>
     ${(() => {
       // Proformas del taller de motos que faltan en el Excel desde unos meses antes de la gestión
-      const faltan = M.proformasFaltantes(CTX, ini - 60);
-      return faltan.length ? `<div class="banner" style="border-color:#FF5A4E55;background:#FF5A4E12">${ico('alerta')}<div><b>Faltan ${faltan.length} proformas del taller de motos en el Excel</b>
-        <span>N.º ${faltan.join(', ')}. Pueden ser trabajos que no se cargaron (o proformas anuladas) e incluir cambios de aceite: mientras falten, los "días sin cambio de aceite" pueden ser menos de los que se ven. Pide esas proformas al taller y cárgalas con su placa.</span></div></div>` : '';
+      // separadas por qué hacer con cada una
+      const g = M.proformasFaltantesGrupos(CTX, ini - 60);
+      if (!g.total) return '';
+      const rangos = l => { const s = [...l].sort((a, b) => a - b), out = []; for (let i = 0; i < s.length; i++) { let j = i; while (j + 1 < s.length && s[j + 1] === s[j] + 1) j++; out.push(j > i + 1 ? `${s[i]}–${s[j]}` : j === i + 1 ? `${s[i]}, ${s[j]}` : `${s[i]}`); i = j; } return out.join(', '); };
+      const linea = (color, titulo, nums, que) => nums.length ? `<li style="--c:${color}"><b>${titulo}</b> · N.º ${rangos(nums)}<br><span>${que}</span></li>` : '';
+      const urgente = g.otras.length || g.facturadas.length;
+      return `<div class="banner" style="border-color:${urgente ? '#FF5A4E55' : '#F5A62355'};background:${urgente ? '#FF5A4E12' : '#F5A62312'}">${ico('alerta')}<div><b>Faltan ${g.total} proformas del taller de motos en el Excel</b>
+        <ul class="faltan">
+          ${linea('var(--red)', `${g.facturadas.length} facturadas sin placa`, g.facturadas.map(x => x.n), `F&M ya las facturó (lote 17/03/2026, facturas ${rangos(g.facturadas.map(x => x.factura))}), pero falta la proforma que dice de qué moto son. Pedir esas proformas a F&M y cargarlas con su placa.`)}
+          ${linea('var(--amber)', `${g.otras.length} sin proforma ni factura`, g.otras, 'No llegaron al Excel ni hay factura en la carpeta. Pedirlas al taller o confirmar si se anularon.')}
+          ${linea('var(--blue)', `${g.recientes.length} recientes`, g.recientes, 'Trabajos de las últimas semanas: el taller todavía no los factura o falta cargarlos. Se completan con el próximo lote.')}
+        </ul>
+        <span>Mientras falten, los "días sin cambio de aceite" pueden ser menos de los que se ven: por eso las reparaciones de esos días no se cuentan como falta de mantenimiento.</span></div></div>`;
     })()}
     ${incompleto ? `<div class="banner" style="border-color:#F5A62355;background:#F5A62312">${ico('alerta')}<div><b>Faltan registros en parte de tu gestión</b><span>En varios meses casi ningún vehículo tiene sus cambios de aceite cargados: la comparación de preventivos puede salir peor de lo que fue. Cargar lo que falte en el Excel la corrige sola.</span></div></div>` : ''}
     <div class="kpis kpis-4">
@@ -573,12 +587,14 @@ function vGestion() {
       <div class="kpi" style="--c:var(--blue)">${ico('check')}<b data-n="${resueltas}">0</b><span>de ${heredadas.length} pendientes heredados ya resueltos</span></div>
     </div>
     <div class="cols">
-      <section><div class="h3">${ico('lista')} Lo que heredaste ${info(`Tareas que el ${T.fechaCorta(ini)} ya estaban atrasadas o nunca se habían registrado. En verde, las que ya se hicieron en tu gestión. El mes que aparece es el del último registro antes de empezar.`)}</div>
+      <section><div class="h3">${ico('lista')} Lo que heredaste ${info(`Tareas que el ${T.fechaCorta(ini)} ya estaban atrasadas o no tenían ningún registro ("sin registro" quiere decir que no está cargada en el Excel, no que nunca se hizo). En verde, las que ya se hicieron en tu gestión. El mes que aparece es el del último registro antes de empezar.`)}</div>
         ${tarjetasHer || `<div class="vacio">${ico('check')} No había tareas atrasadas al empezar.</div>`}</section>
       <section><div class="h3">${ico('pregunta')} Problemas que vienen de antes <span class="n">${vienen.length}</span> ${info('Fallas que aparecieron en tu gestión pero cuya causa empezó antes: una pieza puesta antes que duró poco, o un período sin cambio de aceite que empezó antes de tu fecha de inicio.')}</div>
         ${vienen.length ? vienen.map(x => filaH(x, true)).join('') : `<div class="vacio">${ico('check')} Ninguno.</div>`}
         <div class="h3">${ico('alerta')} Problemas de tu gestión <span class="n">${propios.length}</span> ${info('Hallazgos importantes cuya causa empezó después de tu fecha de inicio. Sirven para corregir a tiempo.')}</div>
-        ${propios.length ? propios.map(x => filaH(x, false)).join('') : `<div class="vacio">${ico('check')} Ninguno.</div>`}</section>
+        ${propios.length ? propios.map(x => filaH(x, false)).join('') : `<div class="vacio">${ico('check')} Ninguno.</div>`}
+        ${sinDatos.length ? `<div class="h3">${ico('pregunta')} No se puede concluir <span class="n">${sinDatos.length}</span> ${info('Reparaciones de motor con un tramo largo sin cambio de aceite cargado, pero en esos mismos días faltan proformas del taller que pueden ser esos cambios. No se cuentan como falta de mantenimiento hasta tener las proformas.')}</div>
+        ${sinDatos.map(({ h, placa }) => `<details class="fila" style="--c:var(--text3)"><summary><span class="dot"></span><span class="placa">${esc(placa)}</span><span class="fila-t">${esc(h.titulo)}</span><span class="fila-e">faltan proformas</span></summary><div class="fila-d">${esc(h.detalle)} ${esc(h.consejo || '')} <a href="${irVeh(placa)}">Ver vehículo →</a></div></details>`).join('')}` : ''}</section>
     </div>
     ${G.some(x => x.g.reingreso) ? `<div class="banner">${ico('info')}<div><b>Vehículos que volvieron a la flota durante tu gestión</b><span>${G.filter(x => x.g.reingreso).map(x => `${esc(x.v.placa)}: sin ningún movimiento del ${T.fechaCorta(x.g.reingreso.ultimoAntes)} al ${T.fechaCorta(x.g.reingreso.vuelve)}`).join(' · ')}. Para ellos la comparación empieza el día que volvieron; lo atrasado de antes cuenta como heredado.</span></div></div>` : ''}
     <div class="h3">${ico('furgon')} Vehículo por vehículo <span class="n">${fmt0.format(meses)} meses de gestión</span></div>
